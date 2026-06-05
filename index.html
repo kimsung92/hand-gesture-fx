@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Gesture FX</title>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #08080f; font-family: 'Segoe UI', system-ui, sans-serif; }
+#mainCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 1; }
+
+#loading { position: fixed; inset: 0; z-index: 100; background: #08080f; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; color: #ccc; font-size: 14px; }
+#loading.hidden { display: none; }
+.loading-ring { width: 48px; height: 48px; border: 3px solid rgba(0,229,255,0.2); border-top-color: #00e5ff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#loadingStep { color: #888; font-size: 12px; }
+
+#statusBar { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 16px; background: rgba(12,12,28,0.85); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 10px 20px; min-width: 360px; }
+#gestureIcon { font-size: 28px; line-height: 1; }
+#gestureName { color: #e0e0e0; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; min-width: 100px; }
+#confidenceBar { flex: 1; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; }
+#confidenceFill { height: 100%; width: 0%; background: linear-gradient(90deg, #ff4081, #ff9100, #ffeb3b, #69f0ae); border-radius: 2px; transition: width 0.15s ease; }
+#fpsCounter { color: #666; font-size: 12px; font-family: 'SF Mono', 'Consolas', monospace; white-space: nowrap; }
+#detectionStatus { width: 8px; height: 8px; border-radius: 50%; background: #555; }
+#detectionStatus.active { background: #69f0ae; box-shadow: 0 0 8px rgba(105,240,174,0.6); }
+
+#legend { position: fixed; left: 20px; bottom: 20px; z-index: 10; display: flex; flex-direction: column; gap: 4px; background: rgba(12,12,28,0.75); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.06); border-radius: 14px; padding: 12px 16px; }
+#legend h3 { color: #888; font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px; }
+.legend-item { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; color: #999; font-size: 12px; transition: all 0.25s; cursor: default; }
+.legend-item .icon { width: 18px; text-align: center; font-size: 14px; }
+.legend-item.active { color: #00e5ff; background: rgba(0,229,255,0.08); }
+
+#settings { position: fixed; right: 20px; bottom: 20px; z-index: 10; display: flex; flex-direction: column; gap: 10px; background: rgba(12,12,28,0.75); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.06); border-radius: 14px; padding: 16px; }
+#settings h3 { color: #888; font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 2px; }
+.setting-row { display: flex; align-items: center; gap: 8px; }
+.hand-btn { padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.12); background: transparent; color: #999; font-size: 11px; cursor: pointer; transition: all 0.2s; font-family: inherit; }
+.hand-btn:hover { border-color: rgba(255,255,255,0.25); color: #ccc; }
+.hand-btn.active { background: rgba(0,229,255,0.15); border-color: rgba(0,229,255,0.4); color: #00e5ff; }
+.toggle-label { display: flex; align-items: center; gap: 8px; color: #999; font-size: 12px; cursor: pointer; }
+.toggle-label input { accent-color: #00e5ff; }
+
+#cameraPrompt { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,0.7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+#cameraPrompt.hidden { display: none; }
+#cameraPrompt button { padding: 14px 36px; border: none; border-radius: 12px; background: linear-gradient(135deg, #00e5ff, #0091ea); color: #000; font-size: 15px; font-weight: 600; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; font-family: inherit; }
+#cameraPrompt button:hover { transform: scale(1.04); box-shadow: 0 0 30px rgba(0,229,255,0.3); }
+#cameraPrompt p { color: #aaa; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<canvas id="mainCanvas"></canvas>
+<video id="webcam" hidden playsinline></video>
+
+<div id="loading">
+  <div class="loading-ring"></div>
+  <span id="loadingStep">Initializing...</span>
+</div>
+
+<div id="cameraPrompt" class="hidden">
+  <p>Camera access is required for hand tracking</p>
+  <button id="retryCamera">Grant Camera Access</button>
+</div>
+
+<div id="statusBar">
+  <span id="detectionStatus"></span>
+  <span id="gestureIcon"></span>
+  <span id="gestureName">Waiting...</span>
+  <div id="confidenceBar"><div id="confidenceFill"></div></div>
+  <span id="fpsCounter">FPS: --</span>
+</div>
+
+<div id="legend">
+  <h3>Gestures</h3>
+  <div class="legend-item" data-gesture="openPalm"><span class="icon">🖐️</span> Open Palm</div>
+  <div class="legend-item" data-gesture="fist"><span class="icon">✊</span> Fist</div>
+  <div class="legend-item" data-gesture="pointing"><span class="icon">☝️</span> Pointing</div>
+  <div class="legend-item" data-gesture="peace"><span class="icon">✌️</span> Peace</div>
+  <div class="legend-item" data-gesture="pinch"><span class="icon">🤏</span> Pinch</div>
+  <div class="legend-item" data-gesture="ok"><span class="icon">👌</span> OK</div>
+  <div class="legend-item" data-gesture="thumbsUp"><span class="icon">👍</span> Thumbs Up</div>
+  <div class="legend-item" data-gesture="swipe"><span class="icon">👋</span> Swipe</div>
+</div>
+
+<div id="settings">
+  <h3>Settings</h3>
+  <div class="setting-row">
+    <button class="hand-btn active" data-hand="both">Both Hands</button>
+    <button class="hand-btn" data-hand="right">Right</button>
+    <button class="hand-btn" data-hand="left">Left</button>
+  </div>
+  <label class="toggle-label"><input type="checkbox" id="showSkeleton" checked> Skeleton</label>
+  <label class="toggle-label"><input type="checkbox" id="effectsEnabled" checked> Effects</label>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs";
+
+// Config
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm";
+const MAX_PARTICLES = 2000;
+
+const LANDMARK_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [0,9],[9,10],[10,11],[11,12],
+  [0,13],[13,14],[14,15],[15,16],
+  [0,17],[17,18],[18,19],[19,20],
+  [5,9],[9,13],[13,17]
+];
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+const FINGER_MCP  = [1, 5, 9, 13, 17];
+
+// ============ STATE ============
+const state = {
+  cameraReady: false, mediapipeReady: false, running: false,
+  landmarks: null,
+  gestureResults: [],
+  handHistory: [],
+  prevGestureName: null, gestureStableCount: 0, gestureAbsentCount: 0,
+  fps: 0, frameTimestamps: [],
+  settings: { trackHand: 'both', showSkeleton: true, effectsEnabled: true },
+  activeEffect: null,
+  canvasW: 0, canvasH: 0, dpr: 1,
+};
+
+// ============ DOM ============
+const canvas = document.getElementById('mainCanvas');
+const ctx = canvas.getContext('2d');
+const video = document.getElementById('webcam');
+const loading = document.getElementById('loading');
+const cameraPrompt = document.getElementById('cameraPrompt');
+const loadingStep = document.getElementById('loadingStep');
+const gestureIcon = document.getElementById('gestureIcon');
+const gestureNameEl = document.getElementById('gestureName');
+const confidenceFill = document.getElementById('confidenceFill');
+const fpsEl = document.getElementById('fpsCounter');
+const detectionStatus = document.getElementById('detectionStatus');
+const legendItems = document.querySelectorAll('.legend-item');
+
+// ============ CANVAS ============
+function resizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  state.canvasW = window.innerWidth;
+  state.canvasH = window.innerHeight;
+  state.dpr = dpr;
+  canvas.width = state.canvasW * dpr;
+  canvas.height = state.canvasH * dpr;
+  canvas.style.width = state.canvasW + 'px';
+  canvas.style.height = state.canvasH + 'px';
+}
+window.addEventListener('resize', () => { clearTimeout(state._rt); state._rt = setTimeout(resizeCanvas, 200); });
+resizeCanvas();
+
+// ============ PARTICLE SYSTEM ============
+class Particle {
+  constructor() { this.active = false; this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.maxLife = 0; this.hue = 0; this.sat = 80; this.light = 60; this.size = 3; }
+}
+
+class ParticleSystem {
+  constructor(max) {
+    this.pool = new Array(max);
+    this.freeList = [];
+    for (let i = 0; i < max; i++) { this.pool[i] = new Particle(); this.freeList.push(i); }
+    this.activeCount = 0;
+  }
+  spawn(cfg) {
+    if (this.freeList.length === 0) return -1;
+    const idx = this.freeList.pop();
+    Object.assign(this.pool[idx], { active: true }, cfg);
+    this.activeCount++;
+    return idx;
+  }
+  update(dt) {
+    for (let i = 0; i < this.pool.length; i++) {
+      const p = this.pool[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.active = false; this.freeList.push(i); this.activeCount--; continue; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+  forEachActive(fn) { for (const p of this.pool) if (p.active) fn(p); }
+  clear() {
+    for (let i = 0; i < this.pool.length; i++) {
+      if (this.pool[i].active) { this.pool[i].active = false; this.freeList.push(i); }
+    }
+    this.activeCount = 0;
+  }
+}
+const particleSystem = new ParticleSystem(MAX_PARTICLES);
+
+// ============ HELPERS ============
+function dist(a, b) { const dx = a.x - b.x; const dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+function centroid(pts) { let cx = 0, cy = 0; for (const p of pts) { cx += p.x; cy += p.y; } return { x: cx / pts.length, y: cy / pts.length }; }
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+function rand(min, max) { return min + Math.random() * (max - min); }
+function hsl(h, s, l) { return `hsl(${Math.round(h)},${Math.round(s)}%,${Math.round(l)}%)`; }
+
+// ============ GESTURE RECOGNITION ============
+function isFingerExtended(lms, tipIdx, mcpIdx) {
+  const tipDist = dist(lms[tipIdx], lms[0]);
+  const mcpDist = dist(lms[mcpIdx], lms[0]);
+  return (tipDist / Math.max(mcpDist, 0.005)) > 1.15;
+}
+
+function recognizeGesture(lms) {
+  const fingers = FINGER_TIPS.map((tip, i) => isFingerExtended(lms, tip, FINGER_MCP[i]));
+  const [thumb, index, middle, ring, pinky] = fingers;
+  const allExtended = fingers.every(f => f);
+  const allCurled = fingers.every(f => !f);
+  const thumbIndexDist = dist(lms[4], lms[8]);
+
+  // OK: thumb+index tips close, all fingers extended
+  if (thumbIndexDist < 0.05 && allExtended) {
+    return { name: 'ok', confidence: clamp((0.05 - thumbIndexDist) / 0.05, 0, 1) };
+  }
+  // Pinch: thumb+index tips close, others mostly curled
+  if (thumbIndexDist < 0.06 && !allExtended) {
+    return { name: 'pinch', confidence: clamp((0.06 - thumbIndexDist) / 0.06, 0, 1) };
+  }
+  // Peace: index + middle extended, others curled
+  if (index && middle && !ring && !pinky && !thumb) {
+    const spread = Math.abs(lms[8].x - lms[12].x);
+    return { name: 'peace', confidence: clamp(0.4 + spread * 8, 0, 1) };
+  }
+  // Pointing: only index extended
+  if (index && !middle && !ring && !pinky && !thumb) {
+    const tipUp = lms[1].y - lms[8].y;
+    return { name: 'pointing', confidence: clamp(0.5 + tipUp * 5, 0, 1) };
+  }
+  // Thumbs Up: thumb extended only, thumb tip above wrist
+  if (thumb && !index && !middle && !ring && !pinky) {
+    const thumbUp = lms[0].y - lms[4].y;
+    return { name: 'thumbsUp', confidence: clamp(0.4 + thumbUp * 3, 0, 1) };
+  }
+  // Open Palm: all fingers extended
+  if (allExtended) {
+    const avgExt = fingers.reduce((s, _, i) => {
+      return s + (dist(lms[FINGER_TIPS[i]], lms[0]) / Math.max(dist(lms[FINGER_MCP[i]], lms[0]), 0.005) - 1);
+    }, 0) / 5;
+    return { name: 'openPalm', confidence: clamp(avgExt / 0.5, 0, 1) };
+  }
+  // Fist: all fingers curled
+  if (allCurled) {
+    const avgCurl = fingers.reduce((_, __, i) => {
+      return _ + clamp(1 - (dist(lms[FINGER_TIPS[i]], lms[0]) / Math.max(dist(lms[FINGER_MCP[i]], lms[0]), 0.005)) / 1.15, 0, 1);
+    }, 0) / 5;
+    return { name: 'fist', confidence: clamp(avgCurl, 0, 1) };
+  }
+  return null;
+}
+
+function detectSwipe(handIndex) {
+  const now = performance.now();
+  const relevant = state.handHistory.filter(h => h.handIndex === handIndex);
+  if (relevant.length < 3) return null;
+  const recent = relevant.slice(-3);
+  const t0 = recent[0].t, t2 = recent[2].t;
+  const dt = (t2 - t0) / 1000;
+  if (dt < 0.01) return null;
+  const dx = recent[2].cx - recent[0].cx;
+  const dy = recent[2].cy - recent[0].cy;
+  const distMoved = Math.sqrt(dx * dx + dy * dy);
+  const velocity = distMoved / dt; // normalized coords/sec
+  if (velocity > 0.04) {
+    return { name: 'swipe', confidence: clamp((velocity - 0.04) / 0.1, 0, 1), velocity, dir: { x: dx / distMoved, y: dy / distMoved } };
+  }
+  return null;
+}
+
+function recognize(detectionResult) {
+  const results = [];
+  if (!detectionResult?.landmarks) return results;
+
+  for (let i = 0; i < detectionResult.landmarks.length; i++) {
+    const lms = detectionResult.landmarks[i];
+    const handLabel = detectionResult.handedness?.[i]?.[0]?.categoryName || 'Unknown';
+
+    if (state.settings.trackHand !== 'both') {
+      const want = state.settings.trackHand === 'left' ? 'Left' : 'Right';
+      if (handLabel !== want) continue;
+    }
+
+    const gesture = recognizeGesture(lms);
+    const swipe = detectSwipe(i);
+
+    if (gesture && gesture.confidence > 0.4) {
+      results.push({ ...gesture, handIndex: i, handLabel });
+    } else if (swipe && swipe.confidence > 0.3) {
+      results.push({ ...swipe, handIndex: i, handLabel });
+    }
+  }
+  return results;
+}
+
+// ============ EFFECTS ============
+const effects = {
+  openPalm: {
+    timer: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.08;
+      const palm = centroid([lms[0], lms[5], lms[9], lms[13], lms[17]]);
+      const px = palm.x * state.canvasW, py = palm.y * state.canvasH;
+      for (let i = 0; i < 25; i++) {
+        const a = rand(0, Math.PI * 2), sp = rand(80, 280);
+        particleSystem.spawn({ x: px, y: py, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          life: rand(0.6, 1.4), maxLife: 1.2, hue: rand(0, 360), sat: 85, light: rand(45, 65), size: rand(2, 7) });
+      }
+    }
+  },
+  fist: {
+    timer: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.02;
+      const c = centroid(lms);
+      const cx = c.x * state.canvasW, cy = c.y * state.canvasH;
+      for (let i = 0; i < 5; i++) {
+        const a = rand(0, Math.PI * 2), r = rand(80, 200);
+        particleSystem.spawn({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r,
+          vx: -Math.cos(a) * 120 + rand(-30, 30), vy: -Math.sin(a) * 120 + rand(-30, 30),
+          life: rand(1.2, 2.2), maxLife: 2, hue: rand(250, 290), sat: 70, light: rand(15, 30), size: rand(2, 5) });
+      }
+    }
+  },
+  pointing: {
+    timer: 0, pulse: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      this.pulse += dt * 3;
+      if (this.timer > 0) return;
+      this.timer = 0.03;
+      const ox = lms[5].x * state.canvasW, oy = lms[5].y * state.canvasH;
+      const tx = lms[8].x * state.canvasW, ty = lms[8].y * state.canvasH;
+      const dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy) || 1;
+      const t = 0.5 + Math.sin(this.pulse) * 0.5;
+      const px = ox + dx * t, py = oy + dy * t;
+      particleSystem.spawn({ x: px, y: py, vx: rand(-20, 20), vy: rand(-20, 20),
+        life: rand(0.2, 0.5), maxLife: 0.4, hue: rand(0, 20), sat: 90, light: rand(50, 70), size: rand(1, 3) });
+    }
+  },
+  peace: {
+    timer: 0, alt: false,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.25; this.alt = !this.alt;
+      const tipIdx = this.alt ? 8 : 12;
+      const tx = lms[tipIdx].x * state.canvasW, ty = lms[tipIdx].y * state.canvasH;
+      for (let i = 0; i < 35; i++) {
+        const a = rand(-Math.PI * 0.6, -Math.PI * 0.4) + Math.PI, sp = rand(120, 380);
+        particleSystem.spawn({ x: tx, y: ty, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - rand(100, 200),
+          life: rand(0.5, 1.1), maxLife: 0.9, hue: rand(35, 55), sat: 90, light: rand(50, 70), size: rand(2, 5) });
+      }
+    }
+  },
+  pinch: {
+    timer: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.15;
+      const cx = (lms[4].x + lms[8].x) / 2 * state.canvasW;
+      const cy = (lms[4].y + lms[8].y) / 2 * state.canvasH;
+      for (let i = 0; i < 50; i++) {
+        const a = (i / 50) * Math.PI * 2, sp = rand(80, 150);
+        particleSystem.spawn({ x: cx + Math.cos(a) * 8, y: cy + Math.sin(a) * 8,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          life: rand(0.8, 1.4), maxLife: 1.2, hue: rand(180, 200), sat: 60, light: rand(60, 80), size: 2 });
+      }
+    }
+  },
+  ok: {
+    timer: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.3;
+      const cx = (lms[4].x + lms[8].x) / 2 * state.canvasW;
+      const cy = (lms[4].y + lms[8].y) / 2 * state.canvasH;
+      for (let i = 0; i < 3; i++) {
+        const sz = rand(6, 25);
+        particleSystem.spawn({ x: cx + rand(-15, 15), y: cy, vx: rand(-30, 30), vy: rand(-70, -30),
+          life: rand(2, 3.5), maxLife: 3, hue: rand(0, 360), sat: 50, light: 75, size: sz });
+      }
+    }
+  },
+  thumbsUp: {
+    timer: 0,
+    update(lms, dt) {
+      this.timer -= dt;
+      if (this.timer > 0) return;
+      this.timer = 0.02;
+      const tx = lms[4].x * state.canvasW, ty = lms[4].y * state.canvasH;
+      for (let i = 0; i < 12; i++) {
+        const a = rand(-Math.PI * 0.4, -Math.PI * 0.6) + Math.PI, sp = rand(150, 450);
+        particleSystem.spawn({ x: tx, y: ty, vx: Math.cos(a) * sp + rand(-60, 60), vy: Math.sin(a) * sp - rand(100, 300),
+          life: rand(0.4, 0.9), maxLife: 0.7, hue: rand(0, 360), sat: 95, light: rand(45, 65), size: rand(3, 9) });
+      }
+    }
+  },
+  swipe: {
+    update(lms, dt, gr) {
+      const c = centroid(lms);
+      const cx = c.x * state.canvasW, cy = c.y * state.canvasH;
+      const vel = gr.velocity || 0;
+      const count = Math.floor(vel * 100);
+      for (let i = 0; i < Math.min(count, 15); i++) {
+        const hueVal = clamp(240 - vel * 300, 0, 240);
+        particleSystem.spawn({ x: cx + rand(-10, 10), y: cy + rand(-10, 10), vx: rand(-8, 8), vy: rand(-8, 8),
+          life: rand(0.2, 0.6), maxLife: 0.5, hue: hueVal, sat: 80, light: rand(40, 65), size: rand(3, 7) });
+      }
+    }
+  }
+};
+
+// ============ RENDERER ============
+function drawSkeleton(lms, handLabel) {
+  const w = state.canvasW, h = state.canvasH;
+  const color = handLabel === 'Left' ? '#00e5ff' : '#ff4081';
+  const ptColor = handLabel === 'Left' ? '#69f0ae' : '#ff80ab';
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2 * state.dpr;
+  ctx.globalAlpha = 0.5;
+  ctx.beginPath();
+  for (const [a, b] of LANDMARK_CONNECTIONS) {
+    ctx.moveTo(lms[a].x * w, lms[a].y * h);
+    ctx.lineTo(lms[b].x * w, lms[b].y * h);
+  }
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.8;
+  for (let i = 0; i < lms.length; i++) {
+    const isTip = FINGER_TIPS.includes(i);
+    ctx.fillStyle = isTip ? ptColor : color;
+    ctx.beginPath();
+    ctx.arc(lms[i].x * w, lms[i].y * h, (isTip ? 5 : 3) * state.dpr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPointingRay(lms) {
+  const w = state.canvasW, h = state.canvasH;
+  const ox = lms[5].x * w, oy = lms[5].y * h;
+  const tx = lms[8].x * w, ty = lms[8].y * h;
+  const dx = tx - ox, dy = ty - oy, len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const nx = dx / len, ny = dy / len;
+  const farX = ox + nx * Math.max(w, h) * 1.5;
+  const farY = oy + ny * Math.max(w, h) * 1.5;
+
+  // Outer glow
+  const grad = ctx.createLinearGradient(ox, oy, farX, farY);
+  grad.addColorStop(0, 'rgba(255,50,50,0.9)');
+  grad.addColorStop(0.3, 'rgba(255,100,30,0.5)');
+  grad.addColorStop(1, 'rgba(255,50,50,0)');
+
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 10 * state.dpr;
+  ctx.globalAlpha = 0.15;
+  ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(farX, farY); ctx.stroke();
+
+  ctx.lineWidth = 3 * state.dpr;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(farX, farY); ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function render(frameResult) {
+  const w = state.canvasW, h = state.canvasH;
+  ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // Video mirrored
+  ctx.save();
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, -w, 0, w, h);
+  ctx.restore();
+
+  // Darken overlay
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Particles
+  particleSystem.forEachActive(p => {
+    const alpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = hsl(p.hue, p.sat, p.light);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * alpha * state.dpr, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+
+  // Pointing ray
+  for (const gr of state.gestureResults) {
+    if (gr.name === 'pointing' && state.landmarks?.landmarks?.[gr.handIndex]) {
+      drawPointingRay(state.landmarks.landmarks[gr.handIndex]);
+    }
+  }
+
+  // Skeleton
+  if (state.settings.showSkeleton && frameResult?.landmarks) {
+    for (let i = 0; i < frameResult.landmarks.length; i++) {
+      drawSkeleton(frameResult.landmarks[i], frameResult.handedness?.[i]?.[0]?.categoryName || 'Unknown');
+    }
+  }
+}
+
+// ============ GESTURE DEBOUNCE ============
+const DEBOUNCE_ON = 3, DEBOUNCE_OFF = 8;
+
+function resolveGesture(currentName) {
+  if (currentName === state.prevGestureName) {
+    state.gestureStableCount++;
+    state.gestureAbsentCount = 0;
+  } else if (currentName === null && state.prevGestureName !== null) {
+    state.gestureAbsentCount++;
+    if (state.gestureAbsentCount >= DEBOUNCE_OFF) {
+      state.gestureStableCount = 0;
+      state.prevGestureName = null;
+      state.activeEffect = null;
+    }
+  } else if (currentName !== null && currentName !== state.prevGestureName) {
+    state.gestureAbsentCount = 0;
+    state.gestureStableCount++;
+    if (state.gestureStableCount >= DEBOUNCE_ON) {
+      state.prevGestureName = currentName;
+      state.activeEffect = currentName;
+      state.gestureStableCount = 0;
+    }
+  }
+}
+
+// ============ UI UPDATE ============
+const GESTURE_ICONS = { openPalm: '🖐️', fist: '✊', pointing: '☝️', peace: '✌️', pinch: '🤏', ok: '👌', thumbsUp: '👍', swipe: '👋' };
+const GESTURE_NAMES = { openPalm: 'Open Palm', fist: 'Fist', pointing: 'Pointing', peace: 'Peace', pinch: 'Pinch', ok: 'OK', thumbsUp: 'Thumbs Up', swipe: 'Swipe' };
+
+function updateUI() {
+  const gr = state.gestureResults.length > 0 ? state.gestureResults[0] : null;
+
+  if (gr && gr.confidence > 0.4) {
+    gestureIcon.textContent = GESTURE_ICONS[state.activeEffect] || '';
+    gestureNameEl.textContent = GESTURE_NAMES[state.activeEffect] || (GESTURE_NAMES[gr.name] || '');
+    confidenceFill.style.width = (gr.confidence * 100) + '%';
+    detectionStatus.classList.add('active');
+    legendItems.forEach(li => li.classList.toggle('active', li.dataset.gesture === state.activeEffect));
+  } else {
+    gestureIcon.textContent = '';
+    gestureNameEl.textContent = 'No Hand';
+    confidenceFill.style.width = '0%';
+    detectionStatus.classList.remove('active');
+    legendItems.forEach(li => li.classList.remove('active'));
+  }
+}
+
+function updateFPS(now) {
+  state.frameTimestamps.push(now);
+  while (state.frameTimestamps.length > 0 && state.frameTimestamps[0] < now - 1000) state.frameTimestamps.shift();
+  state.fps = state.frameTimestamps.length;
+  if (Math.floor(now / 500) !== Math.floor((now - 100) / 500)) {
+    fpsEl.textContent = `FPS: ${state.fps}`;
+  }
+}
+
+// ============ MAIN LOOP ============
+let lastVideoTime = -1;
+let lastFrameTime = performance.now();
+let handLandmarker = null;
+
+async function mainLoop(now) {
+  requestAnimationFrame(mainLoop);
+  if (!state.running) return;
+
+  const dt = Math.min((now - lastFrameTime) / 1000, 0.1);
+  lastFrameTime = now;
+  if (video.readyState < 2) return;
+
+  let frameResult = state.landmarks;
+  if (video.currentTime !== lastVideoTime && handLandmarker) {
+    lastVideoTime = video.currentTime;
+    try {
+      frameResult = handLandmarker.detectForVideo(video, now);
+      state.landmarks = frameResult;
+
+      if (frameResult?.landmarks) {
+        for (let i = 0; i < frameResult.landmarks.length; i++) {
+          const c = centroid(frameResult.landmarks[i]);
+          state.handHistory.push({ cx: c.x, cy: c.y, t: now, handIndex: i });
+        }
+        if (state.handHistory.length > 60) state.handHistory.splice(0, state.handHistory.length - 60);
+        state.gestureResults = recognize(frameResult);
+      } else {
+        state.gestureResults = [];
+      }
+    } catch (e) { /* occasional detection glitch */ }
+  }
+
+  const currentName = state.gestureResults.length > 0 ? state.gestureResults[0].name : null;
+  resolveGesture(currentName);
+
+  if (state.settings.effectsEnabled && state.activeEffect && state.landmarks?.landmarks) {
+    for (const gr of state.gestureResults) {
+      if (gr.name === state.activeEffect && gr.confidence > 0.4) {
+        const lms = state.landmarks.landmarks[gr.handIndex];
+        if (lms) effects[gr.name]?.update(lms, dt, gr);
+      }
+    }
+  }
+
+  particleSystem.update(dt);
+  render(frameResult);
+  updateUI();
+  updateFPS(now);
+}
+
+// ============ INIT ============
+async function initCamera() {
+  loadingStep.textContent = 'Requesting camera...';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }
+    });
+    video.srcObject = stream;
+    await video.play();
+    state.cameraReady = true;
+    return true;
+  } catch (e) {
+    console.error('Camera error:', e);
+    return false;
+  }
+}
+
+async function initMediaPipe() {
+  loadingStep.textContent = 'Loading MediaPipe WASM...';
+  const vision = await FilesetResolver.forVisionTasks(WASM_URL);
+  loadingStep.textContent = 'Loading hand landmarker model...';
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
+    runningMode: 'VIDEO',
+    numHands: 2
+  });
+  state.mediapipeReady = true;
+}
+
+async function init() {
+  const camOk = await initCamera();
+  if (!camOk) {
+    loading.classList.add('hidden');
+    cameraPrompt.classList.remove('hidden');
+    return;
+  }
+  await initMediaPipe();
+  loading.classList.add('hidden');
+  state.running = true;
+  resizeCanvas();
+  requestAnimationFrame(mainLoop);
+}
+
+// ============ EVENTS ============
+document.getElementById('retryCamera').addEventListener('click', async () => {
+  const ok = await initCamera();
+  if (ok) {
+    cameraPrompt.classList.add('hidden');
+    loading.classList.remove('hidden');
+    await initMediaPipe();
+    loading.classList.add('hidden');
+    state.running = true;
+    resizeCanvas();
+    requestAnimationFrame(mainLoop);
+  }
+});
+
+document.querySelectorAll('.hand-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.hand-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.settings.trackHand = btn.dataset.hand;
+  });
+});
+
+document.getElementById('showSkeleton').addEventListener('change', e => { state.settings.showSkeleton = e.target.checked; });
+document.getElementById('effectsEnabled').addEventListener('change', e => {
+  state.settings.effectsEnabled = e.target.checked;
+  if (!e.target.checked) particleSystem.clear();
+});
+
+init();
+</script>
+</body>
+</html>
